@@ -211,9 +211,9 @@ def parse_solution(solution_str: str):
 
 
 if __name__ == "__main__":
-    field_file = "trivial2x3.txt"
-    solve_file = "trivial2x3_sol.txt"
-    wrong_file = "trivial2x3_wrong.txt"
+    field_file = "./debug/trivial2x3.txt"
+    solve_file = "./debug/trivial2x3_sol.txt"
+    wrong_file = "./debug/trivial2x3_wrong.txt"
 
     with open(field_file, "rt") as fp:
         raw_field = parse_field(fp.read())
