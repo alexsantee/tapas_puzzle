@@ -182,6 +182,8 @@ class tapa_field:
                             counts.append(count)
 
                     # Compare writen value with counted
+                    if not counts:
+                        counts = [0]
                     if Counter(cell) != Counter(counts):
                         return True
 
@@ -211,9 +213,9 @@ def parse_solution(solution_str: str):
 
 
 if __name__ == "__main__":
-    field_file = "./debug/trivial2x3.txt"
-    solve_file = "./debug/trivial2x3_sol.txt"
-    wrong_file = "./debug/trivial2x3_wrong.txt"
+    field_file = "./boards/debug/trivial2x3.txt"
+    solve_file = "./boards/debug/trivial2x3_sol.txt"
+    wrong_file = "./boards/debug/trivial2x3_wrong.txt"
 
     with open(field_file, "rt") as fp:
         raw_field = parse_field(fp.read())
