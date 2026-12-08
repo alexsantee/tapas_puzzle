@@ -1,4 +1,5 @@
 import numpy as np
+import json
 from collections import Counter
 
 
@@ -199,6 +200,30 @@ def parse_field(field_str: str):
         field.append(row)
 
     return field
+
+
+def parse_field_json(field_json: str):
+    n_rows = field_json["height"]
+    n_cols = field_json["width"]
+    field_id = field_json["id"]
+    field = []
+    for i in range(n_rows):
+        row = []
+        for j in range(n_cols):
+            cell = field_json["cells"][n_cols*i+j]
+            if cell["type"] == "unknown":
+                row.append([])
+            elif cell["type"] == "clue":
+                nums = cell["label"].split(" ")
+                cell_list = []
+                for n in nums:
+                    if n == "-":
+                        cell_list.append("?")
+                    else:
+                        cell_list.append(int(n))
+                row.append(cell_list)
+        field.append(row)
+    return field, field_id
 
 
 def parse_solution(solution_str: str):
