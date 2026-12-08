@@ -218,7 +218,7 @@ def optimize_move(field, sure_filled, sure_unfilled):
 
 
 def find_solution(field, rand_seed=None, max_backtrack=None,
-                  max_total_steps=None, temperature=1.0):
+                  max_total_steps=None, temperature=1.0, strategy="pilot"):
     random.seed(rand_seed)
     # dict for gathering statistics
     stats = {
@@ -237,7 +237,9 @@ def find_solution(field, rand_seed=None, max_backtrack=None,
             "cells_filled": [],
             "possible_guesses": [],
             "optimize_iterations": [],
+            "strategy": strategy,
             }
+    assert strategy in ["pilot", "num_hints"]
     start_time = time.time()
     # create boards with padding to avoid border effects
     dtype = np.uint8
@@ -250,12 +252,14 @@ def find_solution(field, rand_seed=None, max_backtrack=None,
     sure_unfilled[:, 0] = 1
     sure_unfilled[:, -1] = 1
 
+    num_hints = np.zeros((field.n_rows+2, field.n_cols+2), dtype=dtype)
     # numbered region can't be filled
     for i, row in enumerate(field.field):
         for j, col in enumerate(row):
             if col:
                 sure_unfilled[i+1, j+1] = 1
                 stats["n_numbered_cells"] += 1
+                num_hints[i:i+3, j:j+3] += 1
 
     # run deterministic engine since starting state
     sure_filled, sure_unfilled, opt_iter = optimize_move(field, sure_filled, sure_unfilled)
@@ -333,18 +337,25 @@ def find_solution(field, rand_seed=None, max_backtrack=None,
         fill_count = []
         total_optimize_iterations = 0
         for i, j in available_spots:
-            sure_filled[i, j] = 1
-            if is_valid_state(field, sure_filled, sure_unfilled):
-                optimized_filled, _, opt_iter = optimize_move(field, sure_filled, sure_unfilled)
-                total_optimize_iterations += opt_iter
-                if hash_state(optimized_filled) not in visited:
-                    guesses.append((i, j))
-                    fill_count.append(np.sum(optimized_filled))
-                else:
-                    # print("Aleady Visited!", hash_state(sure_filled))
-                    stats["repeated_states"] += 1
-            sure_filled[i, j] = 0
+            if strategy == "pilot":
+                sure_filled[i, j] = 1
+                if is_valid_state(field, sure_filled, sure_unfilled):
+                    optimized_filled, _, opt_iter = optimize_move(field, sure_filled, sure_unfilled)
+                    total_optimize_iterations += opt_iter
+                    if hash_state(optimized_filled) not in visited:
+                        guesses.append((i, j))
+                        fill_count.append(np.sum(optimized_filled))
+                    else:
+                        # print("Aleady Visited!", hash_state(sure_filled))
+                        stats["repeated_states"] += 1
+                sure_filled[i, j] = 0
+            else:  # strategy == "num_hints":
+                guesses.append((i, j))
+                fill_count.append(num_hints[i, j])
+
+        # print(field)
         # print("Guesses:", guesses)
+        # print(fill_count)
 
         stats["possible_guesses"].append(len(guesses))
         if not guesses:  # if no more guesses backtrack
@@ -370,7 +381,9 @@ def find_solution(field, rand_seed=None, max_backtrack=None,
             # select randomly prefering what fills the board the most
             # weights = fill_count
             if temperature is not None:
-                weights = np.exp(np.array(fill_count)/temperature)  # Softmax
+                max_fill, min_fill = np.max(fill_count), np.min(fill_count)
+                fill_count_norm = ( fill_count-min_fill ) / (max_fill-min_fill+1e-6)
+                weights = np.exp(np.array(fill_count_norm)/temperature)  # Softmax
                 guess = random.choices(guesses, weights=weights)[0]
             else:  # Temperature is None, get guess deterministically as max
                 guess = guesses[np.argmax(fill_count)]
@@ -398,6 +411,7 @@ def find_solution(field, rand_seed=None, max_backtrack=None,
 if __name__ == "__main__":
 
     import os
+    import json
     import signal
     import time
     import matplotlib.pyplot as plt
@@ -442,39 +456,40 @@ if __name__ == "__main__":
     # exit()
 
     variations = [
-            {"rand_seed": 42, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 1e12},
-            {"rand_seed": 43, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 1e12},
-            {"rand_seed": 44, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 1e12},
+            {"rand_seed": 42, "strategy": "num_hints", "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1e12},
+            {"rand_seed": 43, "strategy": "num_hints", "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1e12},
+            {"rand_seed": 44, "strategy": "num_hints", "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1e12},
 
-            {"rand_seed": 42, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1e12},
-            {"rand_seed": 43, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1e12},
-            {"rand_seed": 44, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1e12},
+            {"rand_seed": 42, "strategy": "num_hints", "max_backtrack": None, "max_total_steps": 10_000, "temperature": 10},
+            {"rand_seed": 43, "strategy": "num_hints", "max_backtrack": None, "max_total_steps": 10_000, "temperature": 10},
+            {"rand_seed": 44, "strategy": "num_hints", "max_backtrack": None, "max_total_steps": 10_000, "temperature": 10},
 
-            {"rand_seed": 42, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 10},
-            {"rand_seed": 43, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 10},
-            {"rand_seed": 44, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 10},
+            {"rand_seed": 42, "strategy": "num_hints", "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1.0},
+            {"rand_seed": 43, "strategy": "num_hints", "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1.0},
+            {"rand_seed": 44, "strategy": "num_hints", "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1.0},
 
-            {"rand_seed": 42, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 10},
-            {"rand_seed": 43, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 10},
-            {"rand_seed": 44, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 10},
+            {"rand_seed": 42, "strategy": "pilot", "max_backtrack": None, "max_total_steps": 1_000, "temperature": None},
+            {"rand_seed": 43, "strategy": "pilot", "max_backtrack": None, "max_total_steps": 1_000, "temperature": None},
+            {"rand_seed": 44, "strategy": "pilot", "max_backtrack": None, "max_total_steps": 1_000, "temperature": None},
 
-            {"rand_seed": 42, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 1.0},
-            {"rand_seed": 43, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 1.0},
-            {"rand_seed": 44, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 1.0},
+            {"rand_seed": 42, "strategy": "pilot", "max_backtrack": None, "max_total_steps": 1_000, "temperature": 1e12},
+            {"rand_seed": 43, "strategy": "pilot", "max_backtrack": None, "max_total_steps": 1_000, "temperature": 1e12},
+            {"rand_seed": 44, "strategy": "pilot", "max_backtrack": None, "max_total_steps": 1_000, "temperature": 1e12},
 
-            {"rand_seed": 42, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1.0},
-            {"rand_seed": 43, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1.0},
-            {"rand_seed": 44, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1.0},
+            {"rand_seed": 42, "strategy": "pilot", "max_backtrack": None, "max_total_steps": 1_000, "temperature": 10},
+            {"rand_seed": 43, "strategy": "pilot", "max_backtrack": None, "max_total_steps": 1_000, "temperature": 10},
+            {"rand_seed": 44, "strategy": "pilot", "max_backtrack": None, "max_total_steps": 1_000, "temperature": 10},
 
-            {"rand_seed": 42, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": None},
-            {"rand_seed": 43, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": None},
-            {"rand_seed": 44, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": None},
+            {"rand_seed": 42, "strategy": "pilot", "max_backtrack": None, "max_total_steps": 1_000, "temperature": 1.0},
+            {"rand_seed": 43, "strategy": "pilot", "max_backtrack": None, "max_total_steps": 1_000, "temperature": 1.0},
+            {"rand_seed": 44, "strategy": "pilot", "max_backtrack": None, "max_total_steps": 1_000, "temperature": 1.0},
 
-            {"rand_seed": 42, "max_backtrack": None, "max_total_steps": 10_000, "temperature": None},
-            {"rand_seed": 43, "max_backtrack": None, "max_total_steps": 10_000, "temperature": None},
-            {"rand_seed": 44, "max_backtrack": None, "max_total_steps": 10_000, "temperature": None},
+            {"rand_seed": 42, "strategy": "pilot", "max_backtrack": None, "max_total_steps": 1_000, "temperature": None},
+            {"rand_seed": 43, "strategy": "pilot", "max_backtrack": None, "max_total_steps": 1_000, "temperature": None},
+            {"rand_seed": 44, "strategy": "pilot", "max_backtrack": None, "max_total_steps": 1_000, "temperature": None},
             ]
     # difficulties = ["easy-6", "hard-12"]
+    fields = []
     for diff in difficulties:
         challenges = [f"{BASE}/{diff}/{s}" for s in
                       os.listdir(f"{BASE}/{diff}/") if len(s) == 9]
@@ -485,37 +500,59 @@ if __name__ == "__main__":
             with open(field_file, "rt") as fp:
                 raw_field = fp.read()
             field = tp.tapa_field(tp.parse_field(raw_field))
-            for var_num, variation in enumerate(variations):
-                print(f"Trying {field_id} ({diff}) with {variation}:")
-                solution, stats = None, None
-                try:
-                    # signal.alarm(120)
-                    solution, stats = find_solution(field, **variation)
-                    # signal.alarm(0)
-                except RuntimeError:
-                    print("TIMEOUT\n")
+            fields.append((field, field_id, diff))
 
-                os.makedirs(f"stats/{field_id}", exist_ok=True)
-                text_stats = ""
-                if solution is not None:
-                    for k, v in stats.items():
-                        if type(v) is not list:
-                            text_stats += f"{k}: {v}\n"
-                        else:
-                            # save vector
-                            v_np = np.array(v)
-                            np.save(f"stats/{field_id}/var{var_num}_{k}.npy", v_np)
-                            # save plot
-                            plt.plot(v)
-                            plt.title(k)
-                            plt.ylim(0)
-                            plt.savefig(f"stats/{field_id}/var{var_num}_{k}.png")
-                            plt.close()
-                    with open(f"stats/{field_id}/var{var_num}.txt", "wt") as fp:
-                        fp.write(
-                                text_stats + "\n" +
-                                str(solution.solution) + "\n" +
-                                str(solution)
-                                )
-                else:
-                    print("max_total_steps exceeded")
+    with open("./boards/huggingface-boards.txt", "rt") as fp:
+        boards = json.load(fp)
+    diff = "hf"
+    num_unknown = 0
+    for board in boards:
+        field, field_id = tp.parse_field_json(board)
+        has_unknown = False
+        for row in field:
+            for cell in row:
+                if "?" in cell:
+                    has_unknown = True
+        if not has_unknown:
+            field = tp.tapa_field(field)
+            fields.append((field, field_id, diff))
+        else:
+            num_unknown += 1
+    print(f"Skipped {num_unknown} boards with unknown numbers")
+
+    for field, field_id, diff in fields:
+        for var_num, variation in enumerate(variations):
+            print(f"Trying {field_id} ({diff}) with {variation}:")
+            solution, stats = None, None
+            try:
+                # signal.alarm(120)
+                solution, stats = find_solution(field, **variation)
+                # signal.alarm(0)
+            except RuntimeError:
+                print("TIMEOUT\n")
+
+            os.makedirs(f"stats/{field_id}", exist_ok=True)
+            text_stats = ""
+            if solution is not None:
+                for k, v in stats.items():
+                    if type(v) is not list:
+                        text_stats += f"{k}: {v}\n"
+                    else:
+                        # save vector
+                        v_np = np.array(v)
+                        np.save(f"stats/{field_id}/var{var_num}_{k}.npy", v_np)
+                        # # save plot
+                        # plt.plot(v)
+                        # plt.title(k)
+                        # plt.ylim(0)
+                        # plt.savefig(f"stats/{field_id}/var{var_num}_{k}.png")
+                        # plt.close()
+                with open(f"stats/{field_id}/var{var_num}.txt", "wt") as fp:
+                    fp.write(
+                            text_stats + "\n" +
+                            str(solution.solution) + "\n" +
+                            str(solution)
+                            )
+            else:
+                print("max_total_steps exceeded")
+                print(stats["time"])
