@@ -1,13 +1,37 @@
 import tapa_engine as tp
 import numpy as np
-from random import randint
+from random import randint, seed
 from collections import Counter
+from itertools import combinations, permutations
 
 
 def hash_state(state):
     h = "".join(state[1:-1, 1:-1].flatten().astype(np.str_))
     return h
 
+
+def filter_valid_moves(state):
+    pass
+
+
+def get_neighborhood_count(unrolled):
+    # counts contiguous section sizes
+    counts = []
+    count = 0
+    k = 0
+    while k < 8:
+        if unrolled[k] == 0 and count > 0:
+            counts.append(count)
+            count = 0
+        elif unrolled[k] == 1:
+            count += 1
+        k += 1
+    if count > 0:
+        if unrolled[0] and count != 8:  # wraps addition
+            counts[0] += count
+        else:
+            counts.append(count)
+    return Counter(counts)
 
 def optimize_move(field, sure_filled, sure_unfilled):
     # memoization may help here
@@ -40,24 +64,26 @@ def optimize_move(field, sure_filled, sure_unfilled):
                         unrolled_unfilled[n] = sure_unfilled[i+1+di, j+1+dj]
 
                     # intersection of possible guesses
-                    if len(cell) == 1:
-
-                        n = cell[0]
-                        # enumerate all valid fillings
+                    if cell and cell[0] != 0:
+                        # enumerate all valid fillings (can it be less messy?)
                         guesses = []
-                        starts = np.where(unrolled_unfilled == 0)[0]
-                        for start in starts:
-                            try_vec = unrolled_filled.copy()
-                            is_valid = True
-                            for k in range(n):
-                                try_vec[(start+k) % 8] = 1
-                                if unrolled_unfilled[(start+k) % 8]:
+                        N = len(cell)
+                        fillable = np.where(unrolled_unfilled == 0)[0]
+                        all_starts_list = combinations(fillable, N)
+                        for starts_list in all_starts_list:
+                            for starts in permutations(starts_list):
+                                try_vec = unrolled_filled.copy()
+                                is_valid = True
+                                for k, n in enumerate(cell):
+                                    for delta in range(n):
+                                        try_vec[(starts[k]+delta) % 8] = 1
+                                        if unrolled_unfilled[(starts[k]+delta) % 8]:
+                                            is_valid = False
+                                            break
+                                if Counter(cell) != get_neighborhood_count(try_vec):
                                     is_valid = False
-                                    break
-                            if np.sum(try_vec) != n:
-                                is_valid = False
-                            if is_valid:
-                                guesses.append(try_vec)
+                                if is_valid:
+                                    guesses.append(try_vec)
                         # get intersection for all valid guesses
                         intersection = np.ones((8), dtype=np.uint8)
                         for guess in guesses:
@@ -184,6 +210,7 @@ def find_solution(field):
         available_spots = np.logical_and(sure_unfilled == 0, sure_filled == 0)
         x, y = np.where(available_spots)
         available_spots = list(zip(x, y))
+        # available_spots = filter_valid_moves(field, available_spots)
         guesses = []
         for i, j in available_spots:
             sure_filled[i, j] = 1
@@ -202,6 +229,7 @@ def find_solution(field):
         else:  # if any guess left use them (how to choose here is key!!!)
             guess = guesses[randint(0, len(guesses)-1)]
             # Follow guess
+            print(f"New Guess: {guess}")
             sure_filled[guess] = 1
             sure_filled, sure_unfilled = optimize_move(field, sure_filled, sure_unfilled)
             search_stack.append((sure_filled, sure_unfilled))
@@ -219,13 +247,17 @@ def find_solution(field):
 
 
 if __name__ == "__main__":
+    seed(42)
     # import os
     BASE = "./boards/gridpuzzle"
     # difficulties = os.listdir(BASE)
     # challenges = os.listdir(f"{BASE}/{difficulties[0]}")
 
     # field_file = f"{BASE}/hard-12/g7zx0.txt"
+    # field_file = f"{BASE}/hard-10/5g1w0.txt"
+    # field_file = f"{BASE}/hard-6/15ew0.txt"
     field_file = "./boards/debug/simple6x6.txt"
+    # field_file = "./boards/debug/trivial3x3.txt"
 
     with open(field_file, "rt") as fp:
         raw_field = fp.read()
