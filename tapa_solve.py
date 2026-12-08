@@ -41,27 +41,9 @@ def is_valid_state(field, sure_filled, sure_unfilled):
                     unrolled_unfilled[n] = sure_unfilled[i+1+di, j+1+dj]
 
                 # intersection of possible guesses
-                # enumerate all valid fillings (can it be less messy?)
-                guesses = []
-                N = len(cell)
-                fillable = np.where(unrolled_unfilled == 0)[0]
-                all_starts_list = combinations(fillable, N)
-                for starts_list in all_starts_list:
-                    for starts in permutations(starts_list):
-                        try_vec = unrolled_filled.copy()
-                        is_valid = True
-                        for k, n in enumerate(cell):
-                            for delta in range(n):
-                                try_vec[(starts[k]+delta) % 8] = 1
-                                if unrolled_unfilled[(starts[k]+delta) % 8]:
-                                    is_valid = False
-                                    break
-                        if Counter(cell) != get_neighborhood_count(try_vec):
-                            is_valid = False
-                        if is_valid:
-                            guesses.append(try_vec)
+                guesses = get_guess_intersection(cell, unrolled_filled, unrolled_unfilled)
 
-                if not guesses:
+                if guesses is None:
                     # print("FILLING COULD NEVER SOLVE CELL", cell)
                     return False
     # Passes all checks
@@ -87,12 +69,69 @@ def get_neighborhood_count(unrolled):
     return Counter(counts)
 
 
+intersection_memoization = {}
+def get_guess_intersection(cell, unrolled_filled, unrolled_unfilled):
+    # memoization as it takes long
+    key = str(sorted(cell)).encode() + unrolled_filled.data.tobytes() + unrolled_unfilled.data.tobytes()
+    if key in intersection_memoization.keys():
+        return intersection_memoization[key]
+
+    # enumerate all valid fillings (can it be less messy?)
+    guesses = []
+    N = len(cell)
+    fillable = np.where(unrolled_unfilled == 0)[0]
+    all_starts_list = combinations(fillable, N)
+    for starts_list in all_starts_list:
+        for starts in permutations(starts_list):
+            try_vec = unrolled_filled.copy()
+            is_valid = True
+            for k, n in enumerate(cell):
+                for delta in range(n):
+                    try_vec[(starts[k]+delta) % 8] = 1
+                    if unrolled_unfilled[(starts[k]+delta) % 8]:
+                        is_valid = False
+                        break
+            if Counter(cell) != get_neighborhood_count(try_vec):
+                is_valid = False
+            if is_valid:
+                guesses.append(try_vec)
+
+    # get intersection for all valid guesses
+    if guesses:
+        intersection = np.ones((8), dtype=np.uint8)
+        for guess in guesses:
+            intersection &= guess
+    else:
+        intersection = None
+
+    intersection_memoization[key] = intersection
+    return intersection
+
+
+def get_cell_counts(unrolled_filled):
+    counts = []
+    count = 0
+    k = 0
+    while k < 8:
+        if unrolled_filled[k] == 0 and count > 0:
+            counts.append(count)
+            count = 0
+        elif unrolled_filled[k] == 1:
+            count += 1
+        k += 1
+    if count > 0:
+        if unrolled_filled[0] and count != 8:  # wraps addition
+            counts[0] += count
+        else:
+            counts.append(count)
+
+    return counts
+
+
 def optimize_move(field, sure_filled, sure_unfilled):
     # memoization may help here
     sure_filled = sure_filled.copy()
     sure_unfilled = sure_unfilled.copy()
-
-
 
     # Run optimizitions iteratively untill not possible anymore
     is_changed = True
@@ -117,40 +156,13 @@ def optimize_move(field, sure_filled, sure_unfilled):
                         unrolled_unfilled[n] = sure_unfilled[i+1+di, j+1+dj]
 
                     # intersection of possible guesses
-                    # enumerate all valid fillings (can it be less messy?)
-                    guesses = []
-                    N = len(cell)
-                    fillable = np.where(unrolled_unfilled == 0)[0]
-                    all_starts_list = combinations(fillable, N)
-                    for starts_list in all_starts_list:
-                        for starts in permutations(starts_list):
-                            try_vec = unrolled_filled.copy()
-                            is_valid = True
-                            for k, n in enumerate(cell):
-                                for delta in range(n):
-                                    try_vec[(starts[k]+delta) % 8] = 1
-                                    if unrolled_unfilled[(starts[k]+delta) % 8]:
-                                        is_valid = False
-                                        break
-                            if Counter(cell) != get_neighborhood_count(try_vec):
-                                is_valid = False
-                            if is_valid:
-                                guesses.append(try_vec)
-                    # get intersection for all valid guesses
-                    if guesses:
-                        intersection = np.ones((8), dtype=np.uint8)
-                        for guess in guesses:
-                            intersection &= guess
-                    else:
-                        intersection = np.zeros((8), dtype=np.uint8)
-
-
-                    # fill with intersection
-                    for n, step in enumerate(unroll_order):
-                        di, dj = step
-                        if intersection[n] and sure_filled[i+1+di, j+1+dj] == 0:
-                            sure_filled[i+1+di, j+1+dj] = 1
-                            is_changed = True
+                    intersection = get_guess_intersection(cell, unrolled_filled, unrolled_unfilled)
+                    if intersection is not None:
+                        for n, step in enumerate(unroll_order):
+                            di, dj = step
+                            if intersection[n] and sure_filled[i+1+di, j+1+dj] == 0:
+                                sure_filled[i+1+di, j+1+dj] = 1
+                                is_changed = True
 
                     # print(f"{cell} initial state:")
                     # print(f"filled:   {unrolled_filled}")
@@ -165,22 +177,7 @@ def optimize_move(field, sure_filled, sure_unfilled):
                     for n, step in enumerate(unroll_order):
                         di, dj = step
                         unrolled_filled[n] = sure_filled[i+1+di, j+1+dj]
-                    counts = []
-                    count = 0
-                    k = 0
-                    while k < 8:
-                        if unrolled_filled[k] == 0 and count > 0:
-                            counts.append(count)
-                            count = 0
-                        elif unrolled_filled[k] == 1:
-                            count += 1
-                        k += 1
-                    if count > 0:
-                        if unrolled_filled[0] and count != 8:  # wraps addition
-                            counts[0] += count
-                        else:
-                            counts.append(count)
-
+                    counts = get_cell_counts(unrolled_filled)
                     if not counts:
                         counts = [0]
                     if Counter(cell) == Counter(counts):
@@ -241,95 +238,98 @@ def find_solution(field):
     # input()  # wait for enter
     visited = set()
 
-    # BFS on game tree
-    search_queue = Queue()
-    search_queue.put((sure_filled, sure_unfilled))
-    # Mark root as visited
-    visited.add(hash_state(sure_filled))
-    while not field.check_solution() and not search_queue.empty():
-        print("\33[H\33[2J\33[3J", end="")  # clear screen
-        print(f"Queue size = {search_queue.qsize()}")
-        fill, unfill = search_queue.get()
-        field.solution = fill[1:-1, 1:-1]
-        print(field)
-        print()
-        print(unfill[1:-1, 1:-1])
-        print("\n")
-
-        # get current state
-        sure_filled, sure_unfilled = fill, unfill
-
-        # Add UNVISITED next steps to queue
-        available_spots = np.logical_and(sure_unfilled == 0, sure_filled == 0)
-        x, y = np.where(available_spots)
-        available_spots = list(zip(x, y))
-        shuffle(available_spots)
-        for i, j in available_spots:
-            sure_filled[i, j] = 1
-            if is_valid_state(field, sure_filled, sure_unfilled):
-                optimized_filled, _ = optimize_move(field, sure_filled, sure_unfilled)
-                if hash_state(optimized_filled) not in visited:
-                    visited.add(hash_state(sure_filled))
-                    search_queue.put((sure_filled.copy(), sure_unfilled.copy()))
-                else:
-                    print("Aleady Visited!", hash_state(sure_filled))
-            sure_filled[i, j] = 0
-
-        field.solution = sure_filled[1:-1, 1:-1]
-
-        input()
-
-    # # DFS on game tree
-    # search_stack = [(sure_filled, sure_unfilled)]
-    # while not field.check_solution() and search_stack:  # solved or all explored
+    # # BFS on game tree
+    # search_queue = Queue()
+    # search_queue.put((sure_filled, sure_unfilled))
+    # # Mark root as visited
+    # visited.add(hash_state(sure_filled))
+    # while not field.check_solution() and not search_queue.empty():
     #     print("\33[H\33[2J\33[3J", end="")  # clear screen
-    #     print(f"Stack size = {len(search_stack)}")
-    #     fill, unfill = search_stack[-1]
+    #     print(f"Queue size = {search_queue.qsize()}")
+    #     fill, unfill = search_queue.get()
     #     field.solution = fill[1:-1, 1:-1]
     #     print(field)
     #     print()
     #     print(unfill[1:-1, 1:-1])
     #     print("\n")
 
-    #     # Look at current state from stack top
-    #     cur_state = search_stack[-1]
-    #     sure_filled = cur_state[0].copy()
-    #     sure_unfilled = cur_state[1].copy()
+    #     # get current state
+    #     sure_filled, sure_unfilled = fill, unfill
 
-    #     # Mark state as visited
-    #     visited.add(hash_state(sure_filled))
-
-    #     # Find UNVISITED next steps
-    #     # (for less memory add guesses to stack and pop, can repeat states)
+    #     # Add UNVISITED next steps to queue
     #     available_spots = np.logical_and(sure_unfilled == 0, sure_filled == 0)
     #     x, y = np.where(available_spots)
     #     available_spots = list(zip(x, y))
-    #     guesses = []
+    #     shuffle(available_spots)
     #     for i, j in available_spots:
     #         sure_filled[i, j] = 1
     #         if is_valid_state(field, sure_filled, sure_unfilled):
     #             optimized_filled, _ = optimize_move(field, sure_filled, sure_unfilled)
     #             if hash_state(optimized_filled) not in visited:
-    #                 guesses.append((i, j))
+    #                 visited.add(hash_state(sure_filled))
+    #                 search_queue.put((sure_filled.copy(), sure_unfilled.copy()))
     #             else:
     #                 print("Aleady Visited!", hash_state(sure_filled))
     #         sure_filled[i, j] = 0
-    #     print("Guesses:", guesses)
-    #     guesses.sort()
 
-    #     if not guesses:  # if no more guesses backtrack
-    #         search_stack.pop()
-    #         print("Backtrack!")
-    #     else:  # if any guess left use them (how to choose here is key!!!)
-    #         guess = guesses[randint(0, len(guesses)-1)]
-    #         # Follow guess
-    #         print(f"New Guess: {guess}")
-    #         sure_filled[guess] = 1
-    #         sure_filled, sure_unfilled = optimize_move(field, sure_filled, sure_unfilled)
-    #         search_stack.append((sure_filled, sure_unfilled))
-    #         field.solution = sure_filled[1:-1, 1:-1]
+    #     field.solution = sure_filled[1:-1, 1:-1]
 
-    #     input()  # wait for enter
+    #     # input()
+
+    # DFS on game tree
+    search_stack = [(sure_filled, sure_unfilled)]
+    while not field.check_solution() and search_stack:  # solved or all explored
+        # print("\33[H\33[2J\33[3J", end="")  # clear screen
+        # print(f"Stack size = {len(search_stack)}")
+        # fill, unfill = search_stack[-1]
+        # field.solution = fill[1:-1, 1:-1]
+        # print(field)
+        # print()
+        # print(unfill[1:-1, 1:-1])
+        # print("\n")
+
+        # Look at current state from stack top
+        cur_state = search_stack[-1]
+        sure_filled = cur_state[0].copy()
+        sure_unfilled = cur_state[1].copy()
+
+        # Mark state as visited
+        visited.add(hash_state(sure_filled))
+
+        # Find UNVISITED next steps
+        # (for less memory add guesses to stack and pop, can repeat states)
+        available_spots = np.logical_and(sure_unfilled == 0, sure_filled == 0)
+        x, y = np.where(available_spots)
+        available_spots = list(zip(x, y))
+        guesses = []
+        for i, j in available_spots:
+            sure_filled[i, j] = 1
+            if is_valid_state(field, sure_filled, sure_unfilled):
+                optimized_filled, _ = optimize_move(field, sure_filled, sure_unfilled)
+                if hash_state(optimized_filled) not in visited:
+                    guesses.append((np.sum(optimized_filled), i, j))
+                else:
+                    # print("Aleady Visited!", hash_state(sure_filled))
+                    pass
+            sure_filled[i, j] = 0
+        # print("Guesses:", guesses)
+        shuffle(guesses)  # use what fills the most of the board, randomly
+        guesses.sort(key=lambda x: x[0])
+
+        if not guesses:  # if no more guesses backtrack
+            search_stack.pop()
+            # print("Backtrack!")
+        else:  # if any guess left use them (how to choose here is key!!!)
+            guess = guesses[0]
+            guess = (guess[1], guess[2])
+            # Follow guess
+            # print(f"New Guess: {guess}")
+            sure_filled[guess] = 1
+            sure_filled, sure_unfilled = optimize_move(field, sure_filled, sure_unfilled)
+            search_stack.append((sure_filled, sure_unfilled))
+            field.solution = sure_filled[1:-1, 1:-1]
+
+        # input()  # wait for enter
 
     # sanity check for contradicting state
     assert not (sure_filled & sure_unfilled).any(), "Square is both filled and sure to be unfilled"
@@ -341,23 +341,61 @@ def find_solution(field):
 
 
 if __name__ == "__main__":
-    seed(42)
-    # import os
+
+    import os
+    import signal
+    import time
+
+    def timeout_handler(signum, frame):
+        raise Exception("TIMEOUT")
+    signal.signal(signal.SIGALRM, timeout_handler)
+
     BASE = "./boards/gridpuzzle"
-    # difficulties = os.listdir(BASE)
+    difficulties = [
+            'easy-6', 'easy-7', 'easy-8', 'easy-9', 'easy-10', 'easy-12',
+            'medium-6', 'medium-7', 'medium-8', 'medium-9', 'medium-10', 'medium-12',
+            'hard-6', 'hard-7', 'hard-8', 'hard-9', 'hard-10', 'hard-12',
+            ]
+
     # challenges = os.listdir(f"{BASE}/{difficulties[0]}")
 
-    # field_file = f"{BASE}/hard-12/g7zx0.txt"
-    # field_file = f"{BASE}/hard-10/5g1w0.txt"
+    # # field_file = f"{BASE}/hard-12/g7zx0.txt"
+    # # field_file = f"{BASE}/hard-10/5g1w0.txt"
     # field_file = f"{BASE}/hard-6/15ew0.txt"
-    field_file = "./boards/debug/simple6x6.txt"
-    # field_file = "./boards/debug/trivial3x3.txt"
+    # # field_file = "./boards/debug/simple6x6.txt"
+    # # field_file = "./boards/debug/trivial3x3.txt"
 
-    with open(field_file, "rt") as fp:
-        raw_field = fp.read()
-    field = tp.tapa_field(tp.parse_field(raw_field))
-    print("\33[H\33[2J\33[3J", end="")  # clear screen
-    print(field)
-    solution = find_solution(field)
-    print("\33[H\33[2J\33[3J", end="")  # clear screen
-    print(solution)
+    # with open(field_file, "rt") as fp:
+    #     raw_field = fp.read()
+    # field = tp.tapa_field(tp.parse_field(raw_field))
+    # print("\33[H\33[2J\33[3J", end="")  # clear screen
+    # print(field)
+    # solution = find_solution(field)
+    # print("\33[H\33[2J\33[3J", end="")  # clear screen
+    # print(solution)
+
+    for diff in difficulties:
+        print(f"{diff}:")
+        challenges = [f"{BASE}/{diff}/{s}" for s in
+                      os.listdir(f"{BASE}/{diff}/") if len(s) == 9]
+        challenges.sort()
+        times = []
+        for i, field_file in enumerate(challenges):
+            print(field_file, end=": ")
+            with open(field_file, "rt") as fp:
+                raw_field = fp.read()
+            field = tp.tapa_field(tp.parse_field(raw_field))
+            try:
+                seed(42)
+                start = time.time()
+                signal.alarm(120)
+                solution = find_solution(field)
+                signal.alarm(0)
+                total_time = time.time()-start
+                times.append(total_time)
+                print(f"{total_time} s")
+            except Exception:
+                print("TIMEOUT")
+
+        print(f"{np.median(times)}, {np.mean(times)} +- {np.std(times)}")
+        print()
