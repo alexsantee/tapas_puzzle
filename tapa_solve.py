@@ -135,7 +135,9 @@ def optimize_move(field, sure_filled, sure_unfilled):
 
     # Run optimizitions iteratively untill not possible anymore
     is_changed = True
+    num_iterations = 0
     while is_changed:
+        num_iterations += 1
         is_changed = False
 
         # Enumerate all number cells
@@ -212,10 +214,27 @@ def optimize_move(field, sure_filled, sure_unfilled):
         # print()
         # input()  # stops for each engine iteration
 
-    return sure_filled, sure_unfilled
+    return sure_filled, sure_unfilled, num_iterations
 
 
-def find_solution(field):
+def find_solution(field, rand_seed=None, max_backtrack=None, max_total_steps=None):
+    seed(rand_seed)
+    # dict for gathering statistics
+    stats = {
+            "n_numbered_cells": 0,
+            "n_rows": field.n_rows,
+            "n_cols": field.n_cols,
+            "total_steps": 0,
+            "n_backtracks": 0,
+            "n_backtrack_reset": 0,
+            "seed": rand_seed,
+            "repeated_states": 0,
+            "stack_depths": [],
+            "cells_filled": [],
+            "possible_guesses": [],
+            "optimize_iterations": [],
+            }
+    start_time = time.time()
     # create boards with padding to avoid border effects
     dtype = np.uint8
     sure_filled = np.zeros((field.n_rows+2, field.n_cols+2), dtype=dtype)
@@ -232,9 +251,12 @@ def find_solution(field):
         for j, col in enumerate(row):
             if col:
                 sure_unfilled[i+1, j+1] = 1
+                stats["n_numbered_cells"] += 1
 
     # run deterministic engine since starting state
-    sure_filled, sure_unfilled = optimize_move(field, sure_filled, sure_unfilled)
+    sure_filled, sure_unfilled, opt_iter = optimize_move(field, sure_filled, sure_unfilled)
+    field.solution = sure_filled[1:-1, 1:-1]
+    stats["optimize_iterations"].append(opt_iter)
     # input()  # wait for enter
     visited = set()
 
@@ -279,6 +301,7 @@ def find_solution(field):
     # DFS on game tree
     search_stack = [(sure_filled, sure_unfilled)]
     while not field.check_solution() and search_stack:  # solved or all explored
+        stats["stack_depths"].append(len(search_stack))
         # print("\33[H\33[2J\33[3J", end="")  # clear screen
         # print(f"Stack size = {len(search_stack)}")
         # fill, unfill = search_stack[-1]
@@ -292,6 +315,7 @@ def find_solution(field):
         cur_state = search_stack[-1]
         sure_filled = cur_state[0].copy()
         sure_unfilled = cur_state[1].copy()
+        stats["cells_filled"].append(np.sum(sure_filled))
 
         # Mark state as visited
         visited.add(hash_state(sure_filled))
@@ -302,30 +326,50 @@ def find_solution(field):
         x, y = np.where(available_spots)
         available_spots = list(zip(x, y))
         guesses = []
+        total_optimize_iterations = 0
         for i, j in available_spots:
             sure_filled[i, j] = 1
             if is_valid_state(field, sure_filled, sure_unfilled):
-                optimized_filled, _ = optimize_move(field, sure_filled, sure_unfilled)
+                optimized_filled, _, opt_iter = optimize_move(field, sure_filled, sure_unfilled)
+                total_optimize_iterations += opt_iter
                 if hash_state(optimized_filled) not in visited:
                     guesses.append((np.sum(optimized_filled), i, j))
                 else:
                     # print("Aleady Visited!", hash_state(sure_filled))
-                    pass
+                    stats["repeated_states"] += 1
             sure_filled[i, j] = 0
         # print("Guesses:", guesses)
         shuffle(guesses)  # use what fills the most of the board, randomly
-        guesses.sort(key=lambda x: x[0])
+        # guesses.sort(key=lambda x: x[0])
 
+        stats["possible_guesses"].append(len(guesses))
         if not guesses:  # if no more guesses backtrack
             search_stack.pop()
+            stats["n_backtracks"] += 1
+
+            # reset if backtracked too much
+            if max_backtrack is not None and stats["n_backtracks"] > max_backtrack:
+                stats["n_backtracks"] = 0
+                stats["n_backtrack_reset"] += 1
+                visited = set()
+                search_stack = search_stack[:1]
+
             # print("Backtrack!")
         else:  # if any guess left use them (how to choose here is key!!!)
+            stats["total_steps"] += 1
+            if max_total_steps is not None and stats["total_steps"] > max_total_steps:
+                end_time = time.time()
+                stats["time"] = end_time - start_time
+                return None, stats
+
             guess = guesses[0]
             guess = (guess[1], guess[2])
             # Follow guess
             # print(f"New Guess: {guess}")
             sure_filled[guess] = 1
-            sure_filled, sure_unfilled = optimize_move(field, sure_filled, sure_unfilled)
+            sure_filled, sure_unfilled, opt_iter = optimize_move(field, sure_filled, sure_unfilled)
+            total_optimize_iterations += opt_iter
+            stats["optimize_iterations"].append(total_optimize_iterations)
             search_stack.append((sure_filled, sure_unfilled))
             field.solution = sure_filled[1:-1, 1:-1]
 
@@ -334,10 +378,12 @@ def find_solution(field):
     # sanity check for contradicting state
     assert not (sure_filled & sure_unfilled).any(), "Square is both filled and sure to be unfilled"
 
+    end_time = time.time()
+    stats["time"] = end_time - start_time
     if field.check_solution():
-        return field
+        return field, stats
     else:  # if no solution found return none
-        return
+        return None, stats
 
 
 if __name__ == "__main__":
@@ -345,6 +391,7 @@ if __name__ == "__main__":
     import os
     import signal
     import time
+    import matplotlib.pyplot as plt
 
     def timeout_handler(signum, frame):
         raise Exception("TIMEOUT")
@@ -359,20 +406,27 @@ if __name__ == "__main__":
 
     # challenges = os.listdir(f"{BASE}/{difficulties[0]}")
 
-    # # field_file = f"{BASE}/hard-12/g7zx0.txt"
-    # # field_file = f"{BASE}/hard-10/5g1w0.txt"
+    # field_file = f"{BASE}/hard-12/g7zx0.txt"
+    field_file = f"{BASE}/hard-10/5g1w0.txt"
     # field_file = f"{BASE}/hard-6/15ew0.txt"
-    # # field_file = "./boards/debug/simple6x6.txt"
-    # # field_file = "./boards/debug/trivial3x3.txt"
+    # field_file = "./boards/debug/simple6x6.txt"
+    # field_file = "./boards/debug/trivial3x3.txt"
 
     # with open(field_file, "rt") as fp:
     #     raw_field = fp.read()
     # field = tp.tapa_field(tp.parse_field(raw_field))
     # print("\33[H\33[2J\33[3J", end="")  # clear screen
     # print(field)
-    # solution = find_solution(field)
+    # solution, stats = find_solution(field, rand_seed=41)
     # print("\33[H\33[2J\33[3J", end="")  # clear screen
     # print(solution)
+    # for k, v in stats.items():
+    #     print(f"{k}: {v}")
+    #     if isinstance(v, list):
+    #         plt.plot(v)
+    #         plt.title(k)
+    #         plt.ylim(0)
+    #         plt.show()
 
     for diff in difficulties:
         print(f"{diff}:")
@@ -386,16 +440,19 @@ if __name__ == "__main__":
                 raw_field = fp.read()
             field = tp.tapa_field(tp.parse_field(raw_field))
             try:
-                seed(42)
-                start = time.time()
                 signal.alarm(120)
-                solution = find_solution(field)
+                solution, stats = find_solution(field, rand_seed=42,
+                                                max_backtrack=100,
+                                                max_total_steps=5000)
                 signal.alarm(0)
-                total_time = time.time()-start
-                times.append(total_time)
-                print(f"{total_time} s")
+                if solution is None:
+                    print("FAILED!", end="")
+                print()
+                for k, v in stats.items():
+                    print(k, v)
+                print()
             except Exception:
-                print("TIMEOUT")
+                print("TIMEOUT\n")
 
         print(f"{np.median(times)}, {np.mean(times)} +- {np.std(times)}")
         print()
