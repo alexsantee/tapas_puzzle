@@ -1,6 +1,6 @@
 import tapa_engine as tp
 import numpy as np
-from random import randint, shuffle, seed
+import random
 from queue import Queue
 from collections import Counter
 from itertools import combinations, permutations
@@ -217,8 +217,9 @@ def optimize_move(field, sure_filled, sure_unfilled):
     return sure_filled, sure_unfilled, num_iterations
 
 
-def find_solution(field, rand_seed=None, max_backtrack=None, max_total_steps=None):
-    seed(rand_seed)
+def find_solution(field, rand_seed=None, max_backtrack=None,
+                  max_total_steps=None, temperature=1.0):
+    random.seed(rand_seed)
     # dict for gathering statistics
     stats = {
             "n_numbered_cells": 0,
@@ -228,6 +229,9 @@ def find_solution(field, rand_seed=None, max_backtrack=None, max_total_steps=Non
             "n_backtracks": 0,
             "n_backtrack_reset": 0,
             "seed": rand_seed,
+            "max_backtrack": max_backtrack,
+            "max_total_steps": max_total_steps,
+            "temperature": temperature,
             "repeated_states": 0,
             "stack_depths": [],
             "cells_filled": [],
@@ -326,6 +330,7 @@ def find_solution(field, rand_seed=None, max_backtrack=None, max_total_steps=Non
         x, y = np.where(available_spots)
         available_spots = list(zip(x, y))
         guesses = []
+        fill_count = []
         total_optimize_iterations = 0
         for i, j in available_spots:
             sure_filled[i, j] = 1
@@ -333,19 +338,19 @@ def find_solution(field, rand_seed=None, max_backtrack=None, max_total_steps=Non
                 optimized_filled, _, opt_iter = optimize_move(field, sure_filled, sure_unfilled)
                 total_optimize_iterations += opt_iter
                 if hash_state(optimized_filled) not in visited:
-                    guesses.append((np.sum(optimized_filled), i, j))
+                    guesses.append((i, j))
+                    fill_count.append(np.sum(optimized_filled))
                 else:
                     # print("Aleady Visited!", hash_state(sure_filled))
                     stats["repeated_states"] += 1
             sure_filled[i, j] = 0
         # print("Guesses:", guesses)
-        shuffle(guesses)  # use what fills the most of the board, randomly
-        # guesses.sort(key=lambda x: x[0])
 
         stats["possible_guesses"].append(len(guesses))
         if not guesses:  # if no more guesses backtrack
             search_stack.pop()
             stats["n_backtracks"] += 1
+            stats["optimize_iterations"].append(total_optimize_iterations)
 
             # reset if backtracked too much
             if max_backtrack is not None and stats["n_backtracks"] > max_backtrack:
@@ -362,9 +367,13 @@ def find_solution(field, rand_seed=None, max_backtrack=None, max_total_steps=Non
                 stats["time"] = end_time - start_time
                 return None, stats
 
-            guess = guesses[0]
-            guess = (guess[1], guess[2])
-            # Follow guess
+            # select randomly prefering what fills the board the most
+            # weights = fill_count
+            if temperature is not None:
+                weights = np.exp(np.array(fill_count)/temperature)  # Softmax
+                guess = random.choices(guesses, weights=weights)[0]
+            else:  # Temperature is None, get guess deterministically as max
+                guess = guesses[np.argmax(fill_count)]
             # print(f"New Guess: {guess}")
             sure_filled[guess] = 1
             sure_filled, sure_unfilled, opt_iter = optimize_move(field, sure_filled, sure_unfilled)
@@ -394,7 +403,7 @@ if __name__ == "__main__":
     import matplotlib.pyplot as plt
 
     def timeout_handler(signum, frame):
-        raise Exception("TIMEOUT")
+        raise RuntimeError("TIMEOUT")
     signal.signal(signal.SIGALRM, timeout_handler)
 
     BASE = "./boards/gridpuzzle"
@@ -404,55 +413,109 @@ if __name__ == "__main__":
             'hard-6', 'hard-7', 'hard-8', 'hard-9', 'hard-10', 'hard-12',
             ]
 
-    # challenges = os.listdir(f"{BASE}/{difficulties[0]}")
+    # # challenges = os.listdir(f"{BASE}/{difficulties[0]}")
 
-    # field_file = f"{BASE}/hard-12/g7zx0.txt"
-    field_file = f"{BASE}/hard-10/5g1w0.txt"
-    # field_file = f"{BASE}/hard-6/15ew0.txt"
-    # field_file = "./boards/debug/simple6x6.txt"
-    # field_file = "./boards/debug/trivial3x3.txt"
+    # # field_file = f"{BASE}/hard-12/g7zx0.txt"
+    # field_file = f"{BASE}/hard-6/9nyk0.txt"
+    # # field_file = f"{BASE}/hard-6/15ew0.txt"
+    # # field_file = "./boards/debug/simple6x6.txt"
+    # # field_file = "./boards/debug/trivial3x3.txt"
 
     # with open(field_file, "rt") as fp:
     #     raw_field = fp.read()
     # field = tp.tapa_field(tp.parse_field(raw_field))
     # print("\33[H\33[2J\33[3J", end="")  # clear screen
     # print(field)
-    # solution, stats = find_solution(field, rand_seed=41)
+    # solution, stats = find_solution(field, rand_seed=42)  # , max_backtrack=100)
     # print("\33[H\33[2J\33[3J", end="")  # clear screen
     # print(solution)
     # for k, v in stats.items():
-    #     print(f"{k}: {v}")
-    #     if isinstance(v, list):
+    #     if not isinstance(v, list):
+    #         print(f"{k}: {v}")
+    #     else:
     #         plt.plot(v)
     #         plt.title(k)
     #         plt.ylim(0)
-    #         plt.show()
+    #         plt.savefig(f"plots/{k}.png")
+    #         plt.close()
+    #         # plt.show()
+    # exit()
 
+    variations = [
+            {"rand_seed": 42, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 1e12},
+            {"rand_seed": 43, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 1e12},
+            {"rand_seed": 44, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 1e12},
+
+            {"rand_seed": 42, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1e12},
+            {"rand_seed": 43, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1e12},
+            {"rand_seed": 44, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1e12},
+
+            {"rand_seed": 42, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 10},
+            {"rand_seed": 43, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 10},
+            {"rand_seed": 44, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 10},
+
+            {"rand_seed": 42, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 10},
+            {"rand_seed": 43, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 10},
+            {"rand_seed": 44, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 10},
+
+            {"rand_seed": 42, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 1.0},
+            {"rand_seed": 43, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 1.0},
+            {"rand_seed": 44, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": 1.0},
+
+            {"rand_seed": 42, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1.0},
+            {"rand_seed": 43, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1.0},
+            {"rand_seed": 44, "max_backtrack": None, "max_total_steps": 10_000, "temperature": 1.0},
+
+            {"rand_seed": 42, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": None},
+            {"rand_seed": 43, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": None},
+            {"rand_seed": 44, "max_backtrack": 100, "max_total_steps": 10_000, "temperature": None},
+
+            {"rand_seed": 42, "max_backtrack": None, "max_total_steps": 10_000, "temperature": None},
+            {"rand_seed": 43, "max_backtrack": None, "max_total_steps": 10_000, "temperature": None},
+            {"rand_seed": 44, "max_backtrack": None, "max_total_steps": 10_000, "temperature": None},
+            ]
+    # difficulties = ["easy-6", "hard-12"]
     for diff in difficulties:
-        print(f"{diff}:")
         challenges = [f"{BASE}/{diff}/{s}" for s in
                       os.listdir(f"{BASE}/{diff}/") if len(s) == 9]
         challenges.sort()
         times = []
-        for i, field_file in enumerate(challenges):
-            print(field_file, end=": ")
+        for field_file in challenges:
+            field_id = field_file[-9: -4]
             with open(field_file, "rt") as fp:
                 raw_field = fp.read()
             field = tp.tapa_field(tp.parse_field(raw_field))
-            try:
-                signal.alarm(120)
-                solution, stats = find_solution(field, rand_seed=42,
-                                                max_backtrack=100,
-                                                max_total_steps=5000)
-                signal.alarm(0)
-                if solution is None:
-                    print("FAILED!", end="")
-                print()
-                for k, v in stats.items():
-                    print(k, v)
-                print()
-            except Exception:
-                print("TIMEOUT\n")
+            for var_num, variation in enumerate(variations):
+                print(f"Trying {field_id} ({diff}) with {variation}:")
+                solution, stats = None, None
+                try:
+                    # signal.alarm(120)
+                    solution, stats = find_solution(field, **variation)
+                    # signal.alarm(0)
+                except RuntimeError:
+                    print("TIMEOUT\n")
 
-        print(f"{np.median(times)}, {np.mean(times)} +- {np.std(times)}")
-        print()
+                os.makedirs(f"stats/{field_id}", exist_ok=True)
+                text_stats = ""
+                if solution is not None:
+                    for k, v in stats.items():
+                        if type(v) is not list:
+                            text_stats += f"{k}: {v}\n"
+                        else:
+                            # save vector
+                            v_np = np.array(v)
+                            np.save(f"stats/{field_id}/var{var_num}_{k}.npy", v_np)
+                            # save plot
+                            plt.plot(v)
+                            plt.title(k)
+                            plt.ylim(0)
+                            plt.savefig(f"stats/{field_id}/var{var_num}_{k}.png")
+                            plt.close()
+                    with open(f"stats/{field_id}/var{var_num}.txt", "wt") as fp:
+                        fp.write(
+                                text_stats + "\n" +
+                                str(solution.solution) + "\n" +
+                                str(solution)
+                                )
+                else:
+                    print("max_total_steps exceeded")
