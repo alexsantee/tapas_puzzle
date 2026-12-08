@@ -1,0 +1,31 @@
+n_numbered_cells: 4
+n_rows: 4
+n_cols: 4
+total_steps: 16
+n_backtracks: 13
+n_backtrack_reset: 0
+seed: 43
+max_backtrack: None
+max_total_steps: 1000
+temperature: None
+repeated_states: 58
+strategy: pilot
+time: 0.03133201599121094
+
+[[0 0 0 0]
+ [1 0 1 1]
+ [1 1 1 0]
+ [0 0 0 0]]
++--+--+--+--+
+|1 |  |2 |  |
+|  |  |  |  |
++--+--+--+--+
+|##|  |##|##|
+|##|  |##|##|
++--+--+--+--+
+|##|##|##|  |
+|##|##|##|  |
++--+--+--+--+
+|  |3 |  |1 |
+|  |  |  |  |
++--+--+--+--+
