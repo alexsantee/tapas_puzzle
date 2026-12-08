@@ -4,15 +4,67 @@ from random import randint, seed
 from collections import Counter
 from itertools import combinations, permutations
 
+unroll_order = [(-1, -1), (-1, 0), (-1, 1), (0, 1),
+                (1, 1), (1, 0), (1, -1), (0, -1)]
+
 
 def hash_state(state):
     h = "".join(state[1:-1, 1:-1].flatten().astype(np.str_))
     return h
 
 
-def filter_valid_moves(state):
-    pass
+def is_valid_state(field, sure_filled, sure_unfilled):
+    # Check if makes 2x2 block
+    blocks =  sure_filled.copy()[:-1, :-1]
+    blocks &= sure_filled[1:, :-1]
+    blocks &= sure_filled[:-1, 1:]
+    blocks &= sure_filled[1:, 1:]
+    if blocks.any():
+        # print("FILLING MAKES BLOCK")
+        return False
 
+    # Check if covers number cell at impossible to fill
+    for i, row in enumerate(field.field):
+        for j, cell in enumerate(row):
+            if cell:
+                # if neighborhood is filled stop
+                if (sure_filled[i:i+3, j:j+3] | sure_unfilled[i:i+3, j:j+3]).all():
+                    continue
+
+                # unroll number neighborhood
+                unrolled_filled = np.empty((8), dtype=np.uint8)
+                unrolled_unfilled = np.empty((8), dtype=np.uint8)
+                for n, step in enumerate(unroll_order):
+                    di, dj = step
+                    unrolled_filled[n] = sure_filled[i+1+di, j+1+dj]
+                    unrolled_unfilled[n] = sure_unfilled[i+1+di, j+1+dj]
+
+                # intersection of possible guesses
+                # enumerate all valid fillings (can it be less messy?)
+                guesses = []
+                N = len(cell)
+                fillable = np.where(unrolled_unfilled == 0)[0]
+                all_starts_list = combinations(fillable, N)
+                for starts_list in all_starts_list:
+                    for starts in permutations(starts_list):
+                        try_vec = unrolled_filled.copy()
+                        is_valid = True
+                        for k, n in enumerate(cell):
+                            for delta in range(n):
+                                try_vec[(starts[k]+delta) % 8] = 1
+                                if unrolled_unfilled[(starts[k]+delta) % 8]:
+                                    is_valid = False
+                                    break
+                        if Counter(cell) != get_neighborhood_count(try_vec):
+                            is_valid = False
+                        if is_valid:
+                            guesses.append(try_vec)
+
+                if not guesses:
+                    # print("FILLING COULD NEVER SOLVE CELL", cell)
+                    return False
+    # Passes all checks
+    return True
 
 def get_neighborhood_count(unrolled):
     # counts contiguous section sizes
@@ -33,13 +85,13 @@ def get_neighborhood_count(unrolled):
             counts.append(count)
     return Counter(counts)
 
+
 def optimize_move(field, sure_filled, sure_unfilled):
     # memoization may help here
     sure_filled = sure_filled.copy()
     sure_unfilled = sure_unfilled.copy()
 
-    unroll_order = [(-1, -1), (-1, 0), (-1, 1), (0, 1),
-                    (1, 1), (1, 0), (1, -1), (0, -1)]
+
 
     # Run optimizitions iteratively untill not possible anymore
     is_changed = True
@@ -64,45 +116,48 @@ def optimize_move(field, sure_filled, sure_unfilled):
                         unrolled_unfilled[n] = sure_unfilled[i+1+di, j+1+dj]
 
                     # intersection of possible guesses
-                    if cell and cell[0] != 0:
-                        # enumerate all valid fillings (can it be less messy?)
-                        guesses = []
-                        N = len(cell)
-                        fillable = np.where(unrolled_unfilled == 0)[0]
-                        all_starts_list = combinations(fillable, N)
-                        for starts_list in all_starts_list:
-                            for starts in permutations(starts_list):
-                                try_vec = unrolled_filled.copy()
-                                is_valid = True
-                                for k, n in enumerate(cell):
-                                    for delta in range(n):
-                                        try_vec[(starts[k]+delta) % 8] = 1
-                                        if unrolled_unfilled[(starts[k]+delta) % 8]:
-                                            is_valid = False
-                                            break
-                                if Counter(cell) != get_neighborhood_count(try_vec):
-                                    is_valid = False
-                                if is_valid:
-                                    guesses.append(try_vec)
-                        # get intersection for all valid guesses
+                    # enumerate all valid fillings (can it be less messy?)
+                    guesses = []
+                    N = len(cell)
+                    fillable = np.where(unrolled_unfilled == 0)[0]
+                    all_starts_list = combinations(fillable, N)
+                    for starts_list in all_starts_list:
+                        for starts in permutations(starts_list):
+                            try_vec = unrolled_filled.copy()
+                            is_valid = True
+                            for k, n in enumerate(cell):
+                                for delta in range(n):
+                                    try_vec[(starts[k]+delta) % 8] = 1
+                                    if unrolled_unfilled[(starts[k]+delta) % 8]:
+                                        is_valid = False
+                                        break
+                            if Counter(cell) != get_neighborhood_count(try_vec):
+                                is_valid = False
+                            if is_valid:
+                                guesses.append(try_vec)
+                    # get intersection for all valid guesses
+                    if guesses:
                         intersection = np.ones((8), dtype=np.uint8)
                         for guess in guesses:
                             intersection &= guess
+                    else:
+                        intersection = np.zeros((8), dtype=np.uint8)
 
-                        # fill with intersection
-                        for n, step in enumerate(unroll_order):
-                            di, dj = step
-                            if intersection[n] and sure_filled[i+1+di, j+1+dj] == 0:
-                                sure_filled[i+1+di, j+1+dj] = 1
-                                is_changed = True
 
-                        # print(f"{cell} initial state:")
-                        # print(f"filled:   {unrolled_filled}")
-                        # print(f"unfilled: {unrolled_unfilled}")
-                        # print("Starts:", starts)
-                        # print("Guesses:", guesses)
-                        # print("Intersection:", intersection)
-                        # input()
+                    # fill with intersection
+                    for n, step in enumerate(unroll_order):
+                        di, dj = step
+                        if intersection[n] and sure_filled[i+1+di, j+1+dj] == 0:
+                            sure_filled[i+1+di, j+1+dj] = 1
+                            is_changed = True
+
+                    # print(f"{cell} initial state:")
+                    # print(f"filled:   {unrolled_filled}")
+                    # print(f"unfilled: {unrolled_unfilled}")
+                    # print("Starts:", starts)
+                    # print("Guesses:", guesses)
+                    # print("Intersection:", intersection)
+                    # input()
 
                     # if cell satisfied mark sure_unfilled
                     unrolled_filled = np.empty((8), dtype=np.uint8)
@@ -210,15 +265,15 @@ def find_solution(field):
         available_spots = np.logical_and(sure_unfilled == 0, sure_filled == 0)
         x, y = np.where(available_spots)
         available_spots = list(zip(x, y))
-        # available_spots = filter_valid_moves(field, available_spots)
         guesses = []
         for i, j in available_spots:
             sure_filled[i, j] = 1
-            optimized_filled, _ = optimize_move(field, sure_filled, sure_unfilled)
-            if hash_state(optimized_filled) not in visited:
-                guesses.append((i, j))
-            else:
-                print("Aleady Visited!", hash_state(sure_filled))
+            if is_valid_state(field, sure_filled, sure_unfilled):
+                optimized_filled, _ = optimize_move(field, sure_filled, sure_unfilled)
+                if hash_state(optimized_filled) not in visited:
+                    guesses.append((i, j))
+                else:
+                    print("Aleady Visited!", hash_state(sure_filled))
             sure_filled[i, j] = 0
         print("Guesses:", guesses)
         guesses.sort()
