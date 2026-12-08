@@ -1,6 +1,7 @@
 import tapa_engine as tp
 import numpy as np
-from random import randint, seed
+from random import randint, shuffle, seed
+from queue import Queue
 from collections import Counter
 from itertools import combinations, permutations
 
@@ -238,59 +239,97 @@ def find_solution(field):
     # run deterministic engine since starting state
     sure_filled, sure_unfilled = optimize_move(field, sure_filled, sure_unfilled)
     # input()  # wait for enter
-
-    # DFS on game tree
-    search_stack = [(sure_filled, sure_unfilled)]
     visited = set()
-    while not field.check_solution() and search_stack:  # solved or all explored
+
+    # BFS on game tree
+    search_queue = Queue()
+    search_queue.put((sure_filled, sure_unfilled))
+    # Mark root as visited
+    visited.add(hash_state(sure_filled))
+    while not field.check_solution() and not search_queue.empty():
         print("\33[H\33[2J\33[3J", end="")  # clear screen
-        print(f"Stack size = {len(search_stack)}")
-        fill, unfill = search_stack[-1]
+        print(f"Queue size = {search_queue.qsize()}")
+        fill, unfill = search_queue.get()
         field.solution = fill[1:-1, 1:-1]
         print(field)
         print()
         print(unfill[1:-1, 1:-1])
         print("\n")
 
-        # Look at current state from stack top
-        cur_state = search_stack[-1]
-        sure_filled = cur_state[0].copy()
-        sure_unfilled = cur_state[1].copy()
+        # get current state
+        sure_filled, sure_unfilled = fill, unfill
 
-        # Mark state as visited
-        visited.add(hash_state(sure_filled))
-
-        # Find UNVISITED next steps
-        # (for less memory add guesses to stack and pop, can repeat states)
+        # Add UNVISITED next steps to queue
         available_spots = np.logical_and(sure_unfilled == 0, sure_filled == 0)
         x, y = np.where(available_spots)
         available_spots = list(zip(x, y))
-        guesses = []
+        shuffle(available_spots)
         for i, j in available_spots:
             sure_filled[i, j] = 1
             if is_valid_state(field, sure_filled, sure_unfilled):
                 optimized_filled, _ = optimize_move(field, sure_filled, sure_unfilled)
                 if hash_state(optimized_filled) not in visited:
-                    guesses.append((i, j))
+                    visited.add(hash_state(sure_filled))
+                    search_queue.put((sure_filled.copy(), sure_unfilled.copy()))
                 else:
                     print("Aleady Visited!", hash_state(sure_filled))
             sure_filled[i, j] = 0
-        print("Guesses:", guesses)
-        guesses.sort()
 
-        if not guesses:  # if no more guesses backtrack
-            search_stack.pop()
-            print("Backtrack!")
-        else:  # if any guess left use them (how to choose here is key!!!)
-            guess = guesses[randint(0, len(guesses)-1)]
-            # Follow guess
-            print(f"New Guess: {guess}")
-            sure_filled[guess] = 1
-            sure_filled, sure_unfilled = optimize_move(field, sure_filled, sure_unfilled)
-            search_stack.append((sure_filled, sure_unfilled))
-            field.solution = sure_filled[1:-1, 1:-1]
+        field.solution = sure_filled[1:-1, 1:-1]
 
-        input()  # wait for enter
+        input()
+
+    # # DFS on game tree
+    # search_stack = [(sure_filled, sure_unfilled)]
+    # while not field.check_solution() and search_stack:  # solved or all explored
+    #     print("\33[H\33[2J\33[3J", end="")  # clear screen
+    #     print(f"Stack size = {len(search_stack)}")
+    #     fill, unfill = search_stack[-1]
+    #     field.solution = fill[1:-1, 1:-1]
+    #     print(field)
+    #     print()
+    #     print(unfill[1:-1, 1:-1])
+    #     print("\n")
+
+    #     # Look at current state from stack top
+    #     cur_state = search_stack[-1]
+    #     sure_filled = cur_state[0].copy()
+    #     sure_unfilled = cur_state[1].copy()
+
+    #     # Mark state as visited
+    #     visited.add(hash_state(sure_filled))
+
+    #     # Find UNVISITED next steps
+    #     # (for less memory add guesses to stack and pop, can repeat states)
+    #     available_spots = np.logical_and(sure_unfilled == 0, sure_filled == 0)
+    #     x, y = np.where(available_spots)
+    #     available_spots = list(zip(x, y))
+    #     guesses = []
+    #     for i, j in available_spots:
+    #         sure_filled[i, j] = 1
+    #         if is_valid_state(field, sure_filled, sure_unfilled):
+    #             optimized_filled, _ = optimize_move(field, sure_filled, sure_unfilled)
+    #             if hash_state(optimized_filled) not in visited:
+    #                 guesses.append((i, j))
+    #             else:
+    #                 print("Aleady Visited!", hash_state(sure_filled))
+    #         sure_filled[i, j] = 0
+    #     print("Guesses:", guesses)
+    #     guesses.sort()
+
+    #     if not guesses:  # if no more guesses backtrack
+    #         search_stack.pop()
+    #         print("Backtrack!")
+    #     else:  # if any guess left use them (how to choose here is key!!!)
+    #         guess = guesses[randint(0, len(guesses)-1)]
+    #         # Follow guess
+    #         print(f"New Guess: {guess}")
+    #         sure_filled[guess] = 1
+    #         sure_filled, sure_unfilled = optimize_move(field, sure_filled, sure_unfilled)
+    #         search_stack.append((sure_filled, sure_unfilled))
+    #         field.solution = sure_filled[1:-1, 1:-1]
+
+    #     input()  # wait for enter
 
     # sanity check for contradicting state
     assert not (sure_filled & sure_unfilled).any(), "Square is both filled and sure to be unfilled"
